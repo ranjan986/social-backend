@@ -63,7 +63,58 @@ router.get("/feed", authMiddleware, async (req, res) => {
     }
 });
 
-// View Story (Mark as viewed - optional expansion)
-// For now, just simplistic fetch.
+// Like/Unlike Story
+router.put("/:id/like", authMiddleware, async (req, res) => {
+    try {
+        const story = await Story.findById(req.params.id);
+        if (!story) return res.status(404).json({ message: "Story not found" });
+
+        if (story.likes.includes(req.user.id)) {
+            story.likes = story.likes.filter(id => id.toString() !== req.user.id);
+        } else {
+            story.likes.push(req.user.id);
+        }
+
+        await story.save();
+        res.json(story);
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Delete Story
+router.delete("/:id", authMiddleware, async (req, res) => {
+    try {
+        const story = await Story.findById(req.params.id);
+        if (!story) return res.status(404).json({ message: "Story not found" });
+
+        if (story.user.toString() !== req.user.id) {
+            return res.status(403).json({ message: "You can only delete your own stories" });
+        }
+
+        await story.deleteOne();
+        res.json({ message: "Story deleted" });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// View Story
+router.post("/:id/view", authMiddleware, async (req, res) => {
+    try {
+        const story = await Story.findById(req.params.id);
+        if (!story) return res.status(404).json({ message: "Story not found" });
+
+        // Don't count own views or duplicate views
+        if (story.user.toString() !== req.user.id && !story.viewers.includes(req.user.id)) {
+            story.viewers.push(req.user.id);
+            await story.save();
+        }
+
+        res.json(story);
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
 
 export default router;
