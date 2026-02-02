@@ -1,6 +1,7 @@
 import express from "express";
 import User from "../models/User.js";
 import authMiddleware from "../middleware/authMiddleware.js";
+import Notification from "../models/Notification.js";
 
 const router = express.Router();
 
@@ -19,7 +20,10 @@ router.get("/history", authMiddleware, async (req, res) => {
 // Get Current User (Fresh Data)
 router.get("/me", authMiddleware, async (req, res) => {
     try {
-        const user = await User.findById(req.user.id).select("-password");
+        const user = await User.findById(req.user.id)
+            .select("-password")
+            .populate('friendRequests', 'name avatar')
+            .populate('sentFriendRequests', 'name avatar');
         res.json(user);
     } catch (err) {
         res.status(500).json({ message: err.message });
@@ -63,27 +67,146 @@ router.get("/", authMiddleware, async (req, res) => {
     }
 });
 
-// Add Friend
-router.post("/:id/add", authMiddleware, async (req, res) => {
+// Send Friend Request
+router.post("/:id/request", authMiddleware, async (req, res) => {
     try {
         const user = await User.findById(req.user.id);
-        const friendId = req.params.id;
+        const targetUser = await User.findById(req.params.id);
 
-        if (user.friends.map(f => f.toString()).includes(friendId)) {
+        if (!targetUser) return res.status(404).json({ message: "User not found" });
+
+        // Check if already friends
+        if (user.friends.includes(targetUser._id)) {
             return res.status(400).json({ message: "Already friends" });
         }
 
-        user.friends.push(friendId);
-        await user.save();
-
-        // Also add to the other person's friends list (Mutual friendship)
-        const friend = await User.findById(friendId);
-        if (!friend.friends.includes(user._id)) {
-            friend.friends.push(user._id);
-            await friend.save();
+        // Check if already requested
+        if (user.sentFriendRequests.includes(targetUser._id)) {
+            return res.status(400).json({ message: "Request already sent" });
         }
 
-        res.json({ message: "Friend added successfully", friends: user.friends });
+        if (user.friendRequests.includes(targetUser._id)) {
+            return res.status(400).json({ message: "They already sent you a request. Please accept it." });
+        }
+
+        // Update arrays
+        user.sentFriendRequests.push(targetUser._id);
+        targetUser.friendRequests.push(user._id);
+
+        await user.save();
+        await targetUser.save();
+
+        // Send Notification
+        await Notification.create({
+            recipient: targetUser._id,
+            sender: user._id,
+            type: 'friend_request',
+            text: 'sent you a friend request.',
+        });
+
+        res.json({ message: "Friend request sent", sentFriendRequests: user.sentFriendRequests });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Accept Friend Request
+router.post("/:id/accept", authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        const requesterId = req.params.id;
+        const requester = await User.findById(requesterId);
+
+        if (!requester) return res.status(404).json({ message: "User not found" });
+
+        if (!user.friendRequests.includes(requesterId)) {
+            return res.status(400).json({ message: "No request found from this user" });
+        }
+
+        // Add to friends list
+        user.friends.push(requesterId);
+        requester.friends.push(user._id);
+
+        // Remove from request arrays
+        user.friendRequests = user.friendRequests.filter(id => id.toString() !== requesterId);
+        requester.sentFriendRequests = requester.sentFriendRequests.filter(id => id.toString() !== user._id.toString());
+
+        await user.save();
+        await requester.save();
+
+        // Send Notification
+        await Notification.create({
+            recipient: requester._id,
+            sender: user._id,
+            type: 'friend_accept',
+            text: 'accepted your friend request.',
+        });
+
+        // Delete the original request notification
+        await Notification.deleteMany({
+            recipient: user._id,
+            sender: requester._id,
+            type: 'friend_request'
+        });
+
+        res.json({ message: "Friend request accepted", friends: user.friends });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Reject Friend Request
+router.delete("/:id/reject", authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        const requesterId = req.params.id;
+        const requester = await User.findById(requesterId);
+
+        // Remove from request arrays
+        user.friendRequests = user.friendRequests.filter(id => id.toString() !== requesterId);
+        if (requester) {
+            requester.sentFriendRequests = requester.sentFriendRequests.filter(id => id.toString() !== user._id.toString());
+            await requester.save();
+        }
+
+        await user.save();
+
+        // Delete notification
+        await Notification.deleteMany({
+            recipient: user._id,
+            sender: requesterId,
+            type: 'friend_request'
+        });
+
+        res.json({ message: "Friend request rejected" });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Cancel Sent Request
+router.delete("/:id/cancel", authMiddleware, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        const targetId = req.params.id;
+        const targetUser = await User.findById(targetId);
+
+        user.sentFriendRequests = user.sentFriendRequests.filter(id => id.toString() !== targetId);
+        if (targetUser) {
+            targetUser.friendRequests = targetUser.friendRequests.filter(id => id.toString() !== user._id.toString());
+            await targetUser.save();
+        }
+
+        await user.save();
+
+        // Delete notification
+        await Notification.deleteMany({
+            recipient: targetId,
+            sender: user._id,
+            type: 'friend_request'
+        });
+
+        res.json({ message: "Friend request cancelled" });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -112,11 +235,12 @@ router.delete("/:id/remove", authMiddleware, async (req, res) => {
 // Update Profile (Name & Avatar)
 router.put("/update", authMiddleware, async (req, res) => {
     try {
-        const { name, avatar } = req.body;
+        const { name, avatar, bio } = req.body;
         const updateData = {};
 
         if (name) updateData.name = name;
         if (avatar) updateData.avatar = avatar;
+        if (bio !== undefined) updateData.bio = bio;
 
         const user = await User.findByIdAndUpdate(
             req.user.id,
@@ -162,7 +286,8 @@ router.get("/profile/:id", authMiddleware, async (req, res) => {
                 isPublic: false,
                 isPrivate: true, // Flag for frontend
                 friendsCount: profileUser.friends.length,
-                points: profileUser.points
+                points: profileUser.points,
+                bio: profileUser.bio
             });
         }
 

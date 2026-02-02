@@ -18,6 +18,18 @@ const userSchema = new mongoose.Schema({
       ref: "User",
     },
   ],
+  friendRequests: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+  ],
+  sentFriendRequests: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+  ],
   forgotPasswordUsedAt: {
     type: Date,
     default: null,
@@ -49,7 +61,11 @@ const userSchema = new mongoose.Schema({
       type: Date,
       default: Date.now
     }
-  }]
+  }],
+  bio: {
+    type: String,
+    default: "",
+  }
 
 }, { timestamps: true });
 

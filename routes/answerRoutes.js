@@ -1,6 +1,8 @@
 import express from "express";
 import Answer from "../models/Answer.js";
 import User from "../models/User.js";
+import Question from "../models/Question.js";
+import Notification from "../models/Notification.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();

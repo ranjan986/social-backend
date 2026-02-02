@@ -49,4 +49,14 @@ router.put("/:id/read", authMiddleware, async (req, res) => {
     }
 });
 
+// Get Unread Count
+router.get("/unread-count", authMiddleware, async (req, res) => {
+    try {
+        const count = await Notification.countDocuments({ recipient: req.user.id, isRead: false });
+        res.json({ count });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
 export default router;
