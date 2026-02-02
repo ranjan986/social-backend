@@ -32,6 +32,7 @@ router.get("/feed", authMiddleware, async (req, res) => {
             user: { $in: [...friendIds, req.user.id] }
         })
             .populate('user', 'name avatar')
+            .populate('viewers', 'name avatar')
             .sort({ createdAt: 1 });
 
         // Group by user
